@@ -4105,8 +4105,11 @@ def _build_ui(self):
                 return
             except Exception:
                 pass
-        self.statusBar().showMessage(
-            "Buscando actualizaciones en GitHub...")
+        self.statusBar().showMessage("Buscando actualización...")
+        try:
+            self._check_updates(True)
+        except Exception:
+            self.statusBar().clearMessage()
 
     upd_btn.clicked.connect(_check_upd)
     ar.addWidget(upd_btn)
@@ -4672,7 +4675,7 @@ def _load_voices(self):
         if last in names:
             self._select_voice(last)
         elif names:
-            pref = next((v for v in names if "SeraphinaMultilingual" in v),
+            pref = next((v for v in names if "ThalitaMultilingual" in v),
                         names[0])
             self._select_voice(pref)
         self.stat_voices.value_label.setText(f"{len(voices)}+")
@@ -7423,19 +7426,106 @@ class UpdateDialog(QDialog):
             self.dl_btn.setEnabled(True)
 
 
-def _check_updates(self):
+def _dlg_actualizado(self):
+    from PySide6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout,
+                                   QLabel, QPushButton)
+    from PySide6.QtCore import Qt
+    CARD = "#141922"
+    BORDER = "#262d3a"
+    TEXT = "#e6edf3"
+    MUTED = "#8b949e"
+    PURPLE = "#7c5cff"
+    try:
+        from app.version import APP_VERSION as _ver
+    except Exception:
+        _ver = ""
+    d = QDialog(self)
+    d.setWindowTitle("WillpoVoice")
+    d.setModal(True)
+    d.setFixedWidth(440)
+    d.setStyleSheet(
+        f"QDialog {{ background: #0b0f17; }} QLabel {{ color: {TEXT}; }}")
+    lay = QVBoxLayout(d)
+    lay.setContentsMargins(26, 22, 26, 20)
+    lay.setSpacing(14)
+    row = QHBoxLayout()
+    row.setSpacing(14)
+    badge = QLabel("✓")
+    badge.setFixedSize(42, 42)
+    badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
+    badge.setStyleSheet(
+        "background: rgba(52,211,153,30); color: #34d399;"
+        " border: 1px solid rgba(52,211,153,90); border-radius: 21px;"
+        " font-size: 20px; font-weight: 800;")
+    row.addWidget(badge)
+    tv = QVBoxLayout()
+    tv.setSpacing(4)
+    t1 = QLabel("La aplicación está actualizada")
+    t1.setStyleSheet("font-size: 16px; font-weight: 700;")
+    tv.addWidget(t1)
+    t2 = QLabel("Tienes la última versión disponible"
+                + (" (v" + str(_ver) + ")." if _ver else "."))
+    t2.setStyleSheet(f"color: {MUTED}; font-size: 12px;")
+    t2.setWordWrap(True)
+    tv.addWidget(t2)
+    row.addLayout(tv, 1)
+    lay.addLayout(row)
+    note = QLabel("No hay actualizaciones pendientes. Se te avisará "
+                  "automáticamente cuando se publique una nueva versión.")
+    note.setWordWrap(True)
+    note.setStyleSheet(
+        f"background: {CARD}; color: {MUTED}; border: 1px solid {BORDER};"
+        " border-radius: 10px; padding: 10px 12px; font-size: 11.5px;")
+    lay.addWidget(note)
+    bh = QHBoxLayout()
+    bh.addStretch(1)
+    ok = QPushButton("Entendido")
+    ok.setCursor(Qt.CursorShape.PointingHandCursor)
+    ok.setFixedHeight(36)
+    ok.setMinimumWidth(120)
+    ok.setStyleSheet(
+        f"QPushButton {{ background: {PURPLE}; color: #ffffff; border: none;"
+        " border-radius: 10px; font-size: 12.5px; font-weight: 700;"
+        " padding: 0 18px; }"
+        " QPushButton:hover { background: #8f73ff; }")
+    ok.clicked.connect(d.accept)
+    bh.addWidget(ok)
+    lay.addLayout(bh)
+    d.exec()
+
+
+def _check_updates(self, manual=False):
+    self._upd_manual = bool(manual)
     self._update_worker = UpdateWorker()
     self._update_worker.found.connect(self._on_update_found)
+    self._update_worker.none.connect(self._on_update_none)
     self._update_worker.start()
 
 
+def _on_update_none(self):
+    try:
+        self.statusBar().clearMessage()
+    except Exception:
+        pass
+    if getattr(self, "_upd_manual", False):
+        self._upd_manual = False
+        self._dlg_actualizado()
+
+
 def _on_update_found(self, info):
+    try:
+        self.statusBar().clearMessage()
+    except Exception:
+        pass
+    self._upd_manual = False
     dlg = UpdateDialog(self, info)
     dlg.exec()
 
 
 MainWindow._check_updates = _check_updates
 MainWindow._on_update_found = _on_update_found
+MainWindow._on_update_none = _on_update_none
+MainWindow._dlg_actualizado = _dlg_actualizado
 
 MainWindow._on_position_changed = _on_position_changed
 
@@ -9200,6 +9290,7 @@ def _toggle_speak_btn(self, btn, text):
         self._chat_speakers[id(btn)] = {
             "state": "loading", "text": text,
             "spinner": None, "poll": None, "was_paused": False,
+            "saw_speaking": False, "poll_ticks": 0,
         }
         btn.setIcon(QIcon())
         sp = _SpinnerWidget(13, btn)
@@ -9219,7 +9310,27 @@ def _toggle_speak_btn(self, btn, text):
             self._chat_reset_btn(btn); return
         try:
             try:
-                eng.select_voice("Seraphina")
+                _sp = eng.adapter.sapi
+                _vs = _sp.GetVoices()
+                _pick = None
+                for _i in range(_vs.Count):
+                    if "ThalitaMultilingual" in _vs.Item(_i).GetDescription():
+                        _pick = _vs.Item(_i)
+                        break
+                if _pick is None:
+                    for _i in range(_vs.Count):
+                        if "Online" in _vs.Item(_i).GetDescription():
+                            _pick = _vs.Item(_i)
+                            break
+                if _pick is None and _vs.Count:
+                    _pick = _vs.Item(0)
+                if _pick is not None:
+                    _d = _pick.GetDescription()
+                    _sv = getattr(eng.adapter, "set_voice", None)
+                    if callable(_sv):
+                        _sv(_d)
+                    else:
+                        _sp.Voice = _pick
             except Exception:
                 pass
             eng.speak_async(text)
@@ -9244,12 +9355,29 @@ def _toggle_speak_btn(self, btn, text):
             poll.start(250)
             entry["poll"] = poll
         QTimer.singleShot(450, _to_pausing)
-        self.statusBar().showMessage("Hablando con Seraphina", 2500)
+        try:
+            _vn = eng.adapter.sapi.Voice.GetDescription()
+            _vn = _vn.replace("Microsoft ", "").split(" - ")[0]
+            _vn = _vn.replace(" Online (Natural)", "").strip()
+        except Exception:
+            _vn = ""
+        self.statusBar().showMessage(
+            "Hablando con " + (_vn or "la voz actual"), 2500)
         return
 
     # ===== SPEAKING (PAUSA visible): pausar =====
     if state == "speaking":
         eng = getattr(self, "engine", None)
+        _rs = 1
+        try:
+            if eng and eng.adapter and eng.adapter.sapi is not None:
+                _rs = int(eng.adapter.sapi.Status.RunningState)
+        except Exception:
+            _rs = 1
+        if _rs != 2:
+            self._chat_reset_btn(btn)
+            self._toggle_speak_btn(btn, text)
+            return
         try:
             if eng and eng.adapter and eng.adapter.sapi is not None:
                 eng.adapter.sapi.Pause()
@@ -9264,6 +9392,16 @@ def _toggle_speak_btn(self, btn, text):
     # ===== PAUSED (PLAY visible): reanudar =====
     if state == "paused":
         eng = getattr(self, "engine", None)
+        _rs = 1
+        try:
+            if eng and eng.adapter and eng.adapter.sapi is not None:
+                _rs = int(eng.adapter.sapi.Status.RunningState)
+        except Exception:
+            _rs = 1
+        if _rs != 2:
+            self._chat_reset_btn(btn)
+            self._toggle_speak_btn(btn, text)
+            return
         try:
             if eng and eng.adapter and eng.adapter.sapi is not None:
                 eng.adapter.sapi.Resume()
@@ -9276,19 +9414,34 @@ def _toggle_speak_btn(self, btn, text):
 
 
 def _chat_poll_sapi(self, btn):
-    """Revisa si el audio termino para volver a IDLE."""
+    """Revisa si el audio termino para volver a IDLE.
+
+    SAPI SPRUNSTATE real: 0=CLOSED, 1=DONE, 2=IS_SPEAKING.
+    Solo resetea tras haber visto rs==2 (evita cortar el cold-start
+    de las voces online) y nunca mientras haya pausa del usuario.
+    """
     entry = self._chat_speakers.get(id(btn))
     if not entry:
+        return
+    if entry.get("state") == "paused":
         return
     eng = getattr(self, "engine", None)
     if eng is None:
         self._chat_reset_btn(btn); return
     try:
         sapi = eng.adapter.sapi
-        rs = sapi.Status.RunningState  # 0=done 1=waiting 2=speaking
+        rs = int(sapi.Status.RunningState)
     except Exception:
-        rs = 0
-    if rs == 0:  # termino
+        rs = 1
+    if rs == 2:
+        entry["saw_speaking"] = True
+        entry["poll_ticks"] = 0
+        return
+    if entry.get("saw_speaking"):
+        self._chat_reset_btn(btn)
+        return
+    entry["poll_ticks"] = int(entry.get("poll_ticks", 0)) + 1
+    if entry["poll_ticks"] >= 80:
         self._chat_reset_btn(btn)
 
 

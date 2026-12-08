@@ -207,13 +207,7 @@ class CloneVoicePage(QWidget):
         header = QFrame()
         header.setFixedHeight(65)
         header.setObjectName("header_frame")
-        header.setStyleSheet(f"""
-            QFrame#header_frame {{
-                background: transparent;
-                border-radius: 12px;
-                border: 1px solid {self._BORDER};
-            }}
-        """)
+        header.setStyleSheet("background: transparent; border: none;")
         
         # Configurar fondo del header con chat_bg (escalado para altura)
         header.setAutoFillBackground(False)
